@@ -108,6 +108,12 @@
                 <p class="text-sm text-slate-500">Log in to your CATAT.IN</p>
             </div>
 
+            <!-- Warning Demo Banner (appears dynamically when using Simulated Local mode) -->
+            <div id="demo-banner-login" class="bg-amber-50 border border-amber-100 p-3 rounded-2xl flex items-start gap-2.5 hidden">
+                <i data-lucide="info" class="w-4 h-4 text-amber-600 mt-0.5 shrink-0"></i>
+                <p class="text-[10px] text-amber-800 leading-relaxed font-medium">Kredensial Supabase kosong atau tidak valid. CATAT.IN mengaktifkan <b>Mode Demo Lokal</b> otomatis untuk pratinjau Anda.</p>
+            </div>
+
             <!-- Two-Step Email & Password Form -->
             <form id="login-form" onsubmit="handleLoginSubmit(event)" class="space-y-4">
                 
@@ -161,12 +167,11 @@
                 </button>
             </div>
 
-            <!-- Forgot Password & Sign up Links (Simplified) -->
+            <!-- Forgot Password & Sign up Links -->
             <div class="text-center space-y-4 pt-2">
                 <div>
                     <button type="button" onclick="triggerForgotPassword()" class="text-xs font-bold text-indigo-600 hover:underline">Forgot password?</button>
                 </div>
-                
                 <div class="text-xs text-slate-500 font-medium">
                     Don't have an account? 
                     <button onclick="showRegister()" class="font-bold text-indigo-600 hover:underline ml-1">Sign up</button>
@@ -637,9 +642,141 @@
         // ==========================================
         // SUPABASE CONFIGURATION
         // ==========================================
-        const SUPABASE_URL = "https://ujlpxkghozmfcsixvglf.supabase.co/rest/v1/";
-        const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVqbHB4a2dob3ptZmNzaXh2Z2xmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA4Mjc5NzYsImV4cCI6MjA5NjQwMzk3Nn0.X0Oa3lBDx1txC2mvFO8BMEYXiDphPLy8XHW-0z6NSB8";
-        const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        // Gunakan 'var' pada top-level variabel untuk mencegah error redeclaration saat live-reload
+        var SUPABASE_URL = "ISI_URL_DI_SINI";
+        var SUPABASE_ANON_KEY = "ISI_KEY_DI_SINI";
+        
+        var isSupabaseConfigured = false;
+        var supabase = null;
+
+        // ==========================================
+        // LOCAL STORAGE ADAPTER (Untuk data non-auth di demo ini)
+        // ==========================================
+        var LOCAL_PREFIX = "catatin_local_db_";
+        function getLocalData(key, defaultVal = []) {
+            const val = localStorage.getItem(LOCAL_PREFIX + key);
+            return val ? JSON.parse(val) : defaultVal;
+        }
+        function setLocalData(key, data) {
+            localStorage.setItem(LOCAL_PREFIX + key, JSON.stringify(data));
+        }
+
+        // Cek apakah kredensial Supabase sudah dikonfigurasi secara valid
+        if (SUPABASE_URL && SUPABASE_URL !== "ISI_URL_DI_SINI" && SUPABASE_URL.startsWith("http")) {
+            try {
+                supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+                isSupabaseConfigured = true;
+            } catch (e) {
+                console.error("Gagal menginisialisasi Supabase SDK:", e);
+            }
+        }
+
+        // Jika Supabase belum dikonfigurasi, jalankan Simulated / Mock Auth Engine agar aplikasi tetap berjalan
+        if (!isSupabaseConfigured) {
+            console.log("Supabase belum dikonfigurasi. Mengaktifkan Simulated Mock Auth secara otomatis.");
+            supabase = {
+                auth: {
+                    getSession: async () => {
+                        const uid = getLocalData('current_user_uid', null);
+                        if (uid) {
+                            const localUsers = getLocalData('users_profile', []);
+                            const userObj = localUsers.find(u => u.uid === uid);
+                            if (userObj) {
+                                return { data: { session: { user: userObj.profile } }, error: null };
+                            }
+                        }
+                        return { data: { session: null }, error: null };
+                    },
+                    onAuthStateChange: (callback) => {
+                        window.mockAuthCallback = callback;
+                        // Trigger initial check secara aman
+                        setTimeout(async () => {
+                            const uid = getLocalData('current_user_uid', null);
+                            if (uid) {
+                                const localUsers = getLocalData('users_profile', []);
+                                const userObj = localUsers.find(u => u.uid === uid);
+                                if (userObj) {
+                                    callback('SIGNED_IN', { user: userObj.profile });
+                                }
+                            }
+                        }, 50);
+                        return { data: { subscription: { unsubscribe: () => {} } } };
+                    },
+                    signUp: async ({ email, password, options }) => {
+                        const name = options?.data?.nama_lengkap || "Pemilik Toko";
+                        const shop = options?.data?.nama_bisnis || "Toko Baru Saya";
+                        const username = options?.data?.username || email.split('@')[0];
+                        
+                        let localUsers = getLocalData('users_profile', []);
+                        if (localUsers.some(u => u.email === email)) {
+                            return { data: { user: null }, error: { message: "Email ini sudah terdaftar secara lokal!" } };
+                        }
+                        const fakeUid = "usr_local_" + Date.now();
+                        const profileData = {
+                            id: fakeUid,
+                            email: email,
+                            user_metadata: {
+                                nama_lengkap: name,
+                                nama_bisnis: shop,
+                                username: username
+                            }
+                        };
+                        localUsers.push({ uid: fakeUid, email, password, username, profile: profileData });
+                        setLocalData('users_profile', localUsers);
+                        initializeDefaultDataLocal(fakeUid);
+                        return { data: { user: profileData }, error: null };
+                    },
+                    signInWithPassword: async ({ email, password }) => {
+                        const localUsers = getLocalData('users_profile', []);
+                        const found = localUsers.find(u => u.email === email && u.password === password);
+                        if (found) {
+                            setLocalData('current_user_uid', found.uid);
+                            if (window.mockAuthCallback) {
+                                window.mockAuthCallback('SIGNED_IN', { user: found.profile });
+                            }
+                            return { data: { user: found.profile }, error: null };
+                        }
+                        return { data: { user: null }, error: { message: "Email atau password salah!" } };
+                    },
+                    signInWithOAuth: async ({ provider }) => {
+                        // Simulasi Google Login sukses
+                        const fakeGoogleUid = "usr_local_google";
+                        let localUsers = getLocalData('users_profile', []);
+                        let found = localUsers.find(u => u.uid === fakeGoogleUid);
+                        if (!found) {
+                            const profileData = {
+                                id: fakeGoogleUid,
+                                email: "toko.google@gmail.com",
+                                user_metadata: {
+                                    nama_lengkap: "Pemilik Toko Google",
+                                    nama_bisnis: "Sari Kopi Google",
+                                    username: "googleowner"
+                                }
+                            };
+                            found = { uid: fakeGoogleUid, email: "toko.google@gmail.com", password: "", profile: profileData };
+                            localUsers.push(found);
+                            setLocalData('users_profile', localUsers);
+                            initializeDefaultDataLocal(fakeGoogleUid);
+                        }
+                        setLocalData('current_user_uid', fakeGoogleUid);
+                        if (window.mockAuthCallback) {
+                            window.mockAuthCallback('SIGNED_IN', { user: found.profile });
+                        }
+                        return { data: { user: found.profile }, error: null };
+                    },
+                    resetPasswordForEmail: async (email) => {
+                        return { data: {}, error: null };
+                    },
+                    signOut: async () => {
+                        setLocalData('current_user_uid', null);
+                        if (window.mockAuthCallback) {
+                            window.mockAuthCallback('SIGNED_OUT', null);
+                        }
+                        return { error: null };
+                    }
+                }
+            };
+        }
 
         // Global state mapping
         window.state = {
@@ -651,18 +788,6 @@
             user: null
         };
 
-        // ==========================================
-        // LOCAL STORAGE ADAPTER (Untuk data non-auth di demo ini)
-        // ==========================================
-        const LOCAL_PREFIX = "catatin_local_db_";
-        function getLocalData(key, defaultVal = []) {
-            const val = localStorage.getItem(LOCAL_PREFIX + key);
-            return val ? JSON.parse(val) : defaultVal;
-        }
-        function setLocalData(key, data) {
-            localStorage.setItem(LOCAL_PREFIX + key, JSON.stringify(data));
-        }
-
         window.addEventListener('DOMContentLoaded', () => {
             lucide.createIcons();
             document.getElementById('tx-input-date').valueAsDate = new Date();
@@ -670,7 +795,7 @@
         });
 
         // ==========================================
-        // AUTHENTICATION CONTROLLERS (SUPABASE)
+        // AUTHENTICATION CONTROLLERS (SUPABASE / SIMULATED)
         // ==========================================
         function showLoader(show) {
             const loader = document.getElementById('auth-loading');
@@ -682,6 +807,13 @@
             document.getElementById('card-login').classList.remove('hidden');
             document.getElementById('card-register').classList.add('hidden');
             document.getElementById('card-forgot').classList.add('hidden');
+            
+            // Tunjukkan banner demo jika Supabase tidak aktif
+            const demoBanner = document.getElementById('demo-banner-login');
+            if (demoBanner) {
+                if (!isSupabaseConfigured) demoBanner.classList.remove('hidden');
+                else demoBanner.classList.add('hidden');
+            }
             goBackToStep1();
         }
 
@@ -701,7 +833,23 @@
         async function initAuthListener() {
             showLoader(true);
             
-            // Periksa sesi yang sedang aktif di Supabase
+            // Atur tampilan sistem badge mode secara dinamis
+            const badge = document.getElementById('badge-system-mode');
+            if (badge) {
+                badge.innerText = isSupabaseConfigured ? "Supabase Cloud" : "Mode Demo (Local)";
+                badge.className = isSupabaseConfigured 
+                    ? "block text-[9px] text-emerald-500 font-bold uppercase tracking-wider bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 mt-0.5 max-w-max"
+                    : "block text-[9px] text-amber-500 font-bold uppercase tracking-wider bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100 mt-0.5 max-w-max";
+            }
+            const mobileTag = document.getElementById('mobile-shop-tag');
+            if (mobileTag) {
+                mobileTag.innerText = isSupabaseConfigured ? "Supabase" : "Demo Mode";
+                mobileTag.className = isSupabaseConfigured
+                    ? "text-xs bg-emerald-50 text-emerald-700 font-bold px-2.5 py-1 rounded-full border border-emerald-100"
+                    : "text-xs bg-amber-50 text-amber-700 font-bold px-2.5 py-1 rounded-full border border-amber-100";
+            }
+
+            // Periksa sesi yang sedang aktif di Supabase / Simulated Auth
             const { data: { session }, error } = await supabase.auth.getSession();
 
             if (session) {
@@ -770,7 +918,7 @@
 
             showLoader(true);
 
-            // Pendaftaran User melalui Supabase
+            // Pendaftaran User melalui Supabase / Simulated Auth
             const { data, error } = await supabase.auth.signUp({
                 email: email,
                 password: password,
@@ -811,7 +959,7 @@
             });
 
             if (error) {
-                showToast("Email atau password salah!", "error");
+                showToast(error.message || "Email atau password salah!", "error");
             } else {
                 showToast("Berhasil masuk!", "success");
             }
@@ -829,7 +977,6 @@
                 showToast("Gagal memproses Login Google.", "error");
                 showLoader(false);
             }
-            // Supabase akan melakukan redirect, loader tidak perlu dimatikan
         }
 
         // SUPABASE FORGOT PASSWORD
@@ -878,12 +1025,16 @@
             };
 
             document.getElementById('profile-shop-name').innerText = window.state.profile.nama_bisnis;
-            document.getElementById('mobile-shop-tag').innerText = window.state.profile.nama_bisnis;
+            
+            const mobileTag = document.getElementById('mobile-shop-tag');
+            if (mobileTag) {
+                mobileTag.innerText = window.state.profile.nama_bisnis;
+            }
+            
             document.getElementById('welcome-message').innerText = `Halo, ${window.state.profile.nama_lengkap}! 👋`;
             document.getElementById('profile-avatar').innerText = window.state.profile.nama_lengkap.substring(0, 2).toUpperCase();
 
-            // Menggunakan LocalStorage sebagai fallback database untuk transaksi dan produk di demo ini
-            // Datanya diikat dengan Supabase user.id
+            // Menggunakan LocalStorage sebagai database untuk transaksi dan produk
             const localTxKey = `tx_${user.id}`;
             const localProdKey = `prod_${user.id}`;
 
@@ -1015,7 +1166,7 @@
         // ==========================================
         // UI UTILITIES & RENDERERS
         // ==========================================
-        let myChartInstance = null;
+        var myChartInstance = null;
 
         function switchTab(tabName) {
             window.state.activeTab = tabName;
